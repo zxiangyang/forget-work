@@ -423,6 +423,8 @@ async function interactiveMode(chars) {
     console.log(`  ${color("3", C.yellow)}. ⚔️  竞技场对战`);
     console.log(`  ${color("4", C.yellow)}. 🏅 称号殿堂`);
     console.log(`  ${color("5", C.yellow)}. 📖 规则说明`);
+    console.log(`  ${color("6", C.yellow)}. 🔥 连胜竞技场`);
+    console.log(`  ${color("s", C.yellow)}. 🔄 切换仓库`);
     console.log(`  ${color("q", C.yellow)}. 退出`);
     console.log("");
 
@@ -433,14 +435,17 @@ async function interactiveMode(chars) {
       case "3": await battleArena(); break;
       case "4": await showTitleHall(); break;
       case "5": await showRules(); break;
+      case "6": await streakArena(); break;
+      case "s": rl.close(); return "switch";
       case "q":
         console.log(color("\n  荣耀永不灭，代码永流传。再见，战士。\n", C.green));
         rl.close();
-        return;
+        return "q";
       default:
         console.log(color("  无效选择", C.red));
     }
-    await mainMenu();
+    const result = await mainMenu();
+    if (result === "switch") return "switch";
   }
 
   async function showLeaderboard() { printLeaderboard(chars); console.log(`  ${color("按 Enter 返回", C.dim)}`); await prompt(""); }
@@ -553,8 +558,143 @@ async function interactiveMode(chars) {
     await prompt("\n  按 Enter 返回");
   }
 
+  // ── 连胜竞技场 ──
+
+  /** 事件池：每 5 连胜触发随机事件，影响当场属性 */
+  const STREAK_EVENTS = [
+    { name: "P0 线上事故", desc: "突然的生产事故！ATK -30% DEF -20%", atk: 0.7, def: 0.8, hp: 1, spd: 1 },
+    { name: "需求又变了", desc: "产品临时改需求... ATK -20% SPD -20%", atk: 0.8, def: 1, hp: 1, spd: 0.8 },
+    { name: "咖啡续命", desc: "三倍浓缩咖啡！ATK +40%", atk: 1.4, def: 1, hp: 1, spd: 1 },
+    { name: "代码评审通过", desc: "LGTM！DEF +40%", atk: 1, def: 1.4, hp: 1, spd: 1 },
+    { name: "突然断网", desc: "VPN 挂了... SPD -50%", atk: 1, def: 1, hp: 1, spd: 0.5 },
+    { name: "临时调休", desc: "睡了个好觉，HP +30%", atk: 1, def: 1, hp: 1.3, spd: 1 },
+    { name: "键盘进水", desc: "机械键盘报废，ATK -40% SPD -30%", atk: 0.6, def: 1, hp: 1, spd: 0.7 },
+    { name: "灵感爆发", desc: "凌晨 3 点的神来之笔！全属性 +20%", atk: 1.2, def: 1.2, hp: 1.2, spd: 1.2 },
+  ];
+
+  async function streakArena() {
+    clear();
+    console.log(color("\n  🔥 连胜竞技场 · 挑战不断\n", C.bold + C.red));
+
+    // 选择玩家
+    const me = getCurrentGitUser();
+    let player = chars.find((c) => c.name === me);
+    if (!player) {
+      console.log(color(`  当前 git 用户 "${me || "?"}" 不在提交历史中`, C.yellow));
+      const pick = async (label) => {
+        const q = (await prompt(`  ${label}战士姓名 > `)).trim().toLowerCase();
+        const found = chars.filter((c) => c.name.toLowerCase().includes(q));
+        if (!found.length) { console.log(color("  未找到", C.red)); return pick(label); }
+        if (found.length > 1) { found.sort((a, b) => b.score - a.score); }
+        return found[0];
+      };
+      player = await pick("选择战士 ");
+    } else {
+      console.log(color(`  战士: ${player.tier.icon} ${player.name}`, C.dim));
+    }
+
+    console.log(color(`\n  对手随机生成，每 5 连胜触发随机事件。`, C.dim));
+    console.log(color(`  准备好了吗？`, C.yellow));
+    await prompt("\n  按 Enter 开始");
+
+    let streak = 0;
+    const fought = new Set();
+
+    while (true) {
+      // 选择随机对手
+      const pool = chars.filter((c) => c.name !== player.name && !fought.has(c.name));
+      if (pool.length === 0) { fought.clear(); } // 全打过了就重置
+      const opponent = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : chars.find((c) => c.name !== player.name);
+      fought.add(opponent.name);
+
+      clear();
+      const streakStr = streak > 0 ? color(` 连胜: ${streak}`, C.yellow) : "";
+      console.log(color(`\n  🔥 第 ${streak + 1} 场${streakStr}\n`, C.bold + C.red));
+      console.log(`  ${player.tier.icon} ${color(player.name, C.yellow)}  VS  ${opponent.tier.icon} ${color(opponent.name, C.white)}`);
+
+      // 事件触发
+      let event = null;
+      let boosted = null;
+      if (streak > 0 && streak % 5 === 0) {
+        event = STREAK_EVENTS[Math.floor(Math.random() * STREAK_EVENTS.length)];
+        boosted = {
+          ...player,
+          stats: {
+            hp:   Math.round(player.stats.hp  * event.hp),
+            atk:  Math.round(player.stats.atk * event.atk),
+            def:  Math.round(player.stats.def * event.def),
+            spd:  Math.round(player.stats.spd * event.spd),
+          },
+        };
+        console.log(color(`\n  ⚡ 事件：${event.name}`, C.magenta + C.bold));
+        console.log(color(`  ${event.desc}`, C.dim));
+        console.log("");
+      }
+
+      const p1 = boosted || player;
+      const result = runBattle(p1, opponent);
+
+      // 渲染战斗（简化版，一次输出）
+      let hpP = p1.stats.hp, hpO = opponent.stats.hp;
+      const maxP = p1.stats.hp, maxO = opponent.stats.hp;
+      for (let i = 0; i < result.log.length; i++) {
+        const entry = result.log[i];
+        if (entry.defender === p1.name) {
+          hpP = Math.max(0, hpP - entry.dmg);
+        } else {
+          hpO = Math.max(0, hpO - entry.dmg);
+        }
+        const roundStr = color(`回合${String(i + 1).padStart(2)}`, C.dim);
+        const attStr = color(entry.attacker.slice(0, 14).padEnd(14), C.yellow);
+        const skillStr = entry.skill.slice(0, 18).padEnd(18);
+        const defStr = color(entry.defender.slice(0, 14).padEnd(14), C.white);
+        const dmgStr = entry.crit
+          ? color(`💥${entry.dmg} 暴击！`, C.bold + C.red)
+          : color(`${entry.dmg}`, C.red);
+        const bar = entry.defender === p1.name ? healthBar(hpP, maxP) : healthBar(hpO, maxO);
+        console.log(`  ${roundStr}  ${attStr} → ${skillStr} → ${defStr} ${dmgStr} ${bar}`);
+        if (entry.taunt) {
+          console.log(`         ${color("💬 " + entry.taunt, C.magenta)}`);
+        }
+      }
+
+      console.log("");
+
+      // 判定胜负
+      if (result.winner === player.name || result.winner === p1.name) {
+        streak++;
+        if (streak % 5 === 0) {
+          console.log(color(`  ✅ 第 ${streak} 连胜！事件触发中...`, C.green + C.bold));
+        } else {
+          console.log(color(`  ✅ 胜利！连胜: ${streak}`, C.green));
+        }
+      } else {
+        console.log(color(`  💀 败北！${opponent.tier.icon} ${opponent.name} 终结了你的 ${streak} 连胜`, C.red));
+        break;
+      }
+
+      console.log("");
+      const cont = (await prompt(`  继续挑战？(Enter 继续 / q 退出) > `)).trim().toLowerCase();
+      if (cont === "q") break;
+    }
+
+    // 结算
+    console.log("");
+    if (streak >= 20) {
+      console.log(color(`  🏆 传奇！${streak} 连胜，代码之神降临！`, C.bold + C.yellow));
+    } else if (streak >= 10) {
+      console.log(color(`  🥇 ${streak} 连胜！你是竞技场的传说！`, C.bold + C.yellow));
+    } else if (streak >= 5) {
+      console.log(color(`  🥈 ${streak} 连胜！实力不俗！`, C.yellow));
+    } else {
+      console.log(color(`  最终连胜: ${streak}`, C.dim));
+    }
+    await prompt("\n  按 Enter 返回");
+  }
+
   // 主循环入口
-  await mainMenu();
+  const exitCode = await mainMenu();
+  return exitCode;
 }
 
 // ─── 战斗引擎 ──────────────────────────────────────────────────────────────
@@ -764,7 +904,7 @@ function resolveRepoPath(input) {
     process.exit(1);
   }
 
-  const chars = loadCharacters();
+  let chars = loadCharacters();
 
   // 记住本次路径，下次回车直接复用
   if (isInteractive) {
@@ -779,6 +919,30 @@ function resolveRepoPath(input) {
   } else if (flags.leaderboard) {
     printLeaderboard(chars);
   } else {
-    await interactiveMode(chars);
+    while (true) {
+      const signal = await interactiveMode(chars);
+      if (signal !== "switch") break;
+      // 切换仓库：提示输入新路径
+      {
+        let lastRepo = "";
+        try { lastRepo = readFileSync(lastRepoFile, "utf-8").trim(); } catch {}
+        const hint = lastRepo ? `（回车复用: ${lastRepo}）` : "";
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        const answer = await new Promise((resolve) => rl.question(
+          color(`\n  请输入 git 仓库路径或远程 URL ${hint}> `, C.yellow), resolve));
+        rl.close();
+        const trimmed = answer.trim() || lastRepo;
+        if (!trimmed) continue;
+        repoPath = resolveRepoPath(trimmed);
+        cacheFile = join(cacheDir, `${hashPath(repoPath)}.json`);
+        if (!isGitRepo(repoPath)) {
+          console.error(color(`错误: "${repoPath}" 不是一个 git 仓库。`, C.red));
+          continue;
+        }
+        mkdirSync(cacheDir, { recursive: true });
+        writeFileSync(lastRepoFile, repoPath, "utf-8");
+        chars = loadCharacters();
+      }
+    }
   }
 })();
