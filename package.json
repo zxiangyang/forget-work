@@ -1,0 +1,15 @@
+{
+  "name": "forget-work",
+  "version": "1.0.0",
+  "description": "把任意 Git 仓库的提交历史变成竞技场文字游戏 — 段位评估、排行榜、回合制对战",
+  "type": "module",
+  "bin": {
+    "fw": "./fw.mjs"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": ["git", "game", "leaderboard", "contributors", "cli"],
+  "files": ["fw.mjs", "README.md"]
+}
